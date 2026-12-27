@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Carte ArmaForLife</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Condensed:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light;--bg:#f3f5fb;--fg:#1d1b3a;--line:#c9cde3;--sea:#cfeaf0;--acc:#c81e73}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#191735;--fg:#eef0ff;--line:#3b386b;--sea:#12304a;--acc:#ff5fae}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#191735;--fg:#eef0ff;--line:#3b386b;--sea:#12304a;--acc:#ff5fae}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{display:flex;background:var(--bg);color:var(--fg);font:15px/1.45 Barlow,system-ui,sans-serif}
+aside{width:310px;flex:none;overflow:auto;padding:16px;border-right:1px solid var(--line)}
+h1,h2{font-family:'Barlow Condensed',sans-serif;margin:0 0 8px}h1{font-size:28px;color:var(--acc)}h2{font-size:22px}
+button,input,select,textarea,.file{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 10px}
+input,select,textarea{width:100%;margin-bottom:8px}
+button,.file{cursor:pointer;display:inline-block;margin:0 4px 8px 0}
+button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
+#list button{display:block;width:100%;text-align:left}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}
+#view{flex:1;position:relative;overflow:hidden;background:var(--sea);touch-action:none;cursor:grab}
+#view.adding{cursor:crosshair}
+#world{position:absolute;transform-origin:0 0}
+#world img{display:block;pointer-events:none;user-select:none}
+#world.vide{width:2000px;height:2000px;background-image:linear-gradient(var(--line) 2px,transparent 2px),linear-gradient(90deg,var(--line) 2px,transparent 2px);background-size:200px 200px}
+.pin{position:absolute;width:24px;height:24px;margin:-12px;padding:0!important;border-radius:50%!important;border:3px solid #fff!important;transform:scale(var(--inv));box-shadow:0 1px 5px #0008}
+.pin.sel{outline:4px solid var(--acc)}
+#detail{white-space:pre-wrap;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+@media(max-width:700px){body{flex-direction:column}#view{order:-1;flex:none;height:60%}aside{width:100%;flex:1;border:0}}
+#login{position:fixed;inset:0;z-index:5;background:var(--bg);display:grid;place-content:center;padding:24px}
+</style></head><body>
+<form id="login"><h1>Carte ArmaForLife</h1><input id="mdp" type="password" placeholder="Mot de passe du groupe" autocomplete="current-password" required><button class="main">Entrer</button><p id="err"></p></form>
+<aside>
+<h1>Carte ArmaForLife</h1>
+<p id="status">Connexion…</p>
+<button class="main" id="add" disabled>Ajouter un point</button>
+<label class="file" id="upload" hidden>Changer le fond de carte<input type="file" id="file" accept="image/*" hidden></label>
+
+<form id="form" hidden>
+<h2 id="ftitle"></h2>
+<input id="name" placeholder="Nom du point" maxlength="80" required aria-label="Nom">
+<select id="cat" aria-label="Catégorie"></select>
+<textarea id="desc" rows="5" maxlength="3000" placeholder="Détails : accès, prix, dangers…" aria-label="Détails"></textarea>
+<button class="main">Enregistrer</button><button type="button" id="cancel">Annuler</button>
+</form>
+
+<section id="info" hidden>
+<h2 id="iname"></h2><p id="icat"></p><p id="detail"></p>
+<button id="edit">Modifier</button><button id="del">Supprimer</button><button id="close">Fermer</button>
+</section>
+
+<input id="search" placeholder="Rechercher un point" aria-label="Rechercher">
+<select id="filter" aria-label="Filtrer"><option value="">Toutes les catégories</option></select>
+<div id="list"></div>
+</aside>
+<main id="view"><div id="world" class="vide"></div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// ===== À REMPLIR =====
+const SUPABASE_URL='COLLE_TON_URL';
+const SUPABASE_KEY='COLLE_TA_CLE_PUBLIQUE';
+const EMAIL='equipe@example.com'; // compte partagé créé dans Supabase
+// =====================
+const CATS={Traitements:'#8b3fd1',Replaqueur:'#e08a00',Maison:'#1f9d61'};
+const $=id=>document.getElementById(id), view=$('view'), world=$('world');
+let points={}, db=null, assets=null, sel=null, draft=null, adding=false, s=.3, x=0, y=0, W=2000, H=2000, mapId=null;
+for(const c in CATS){$('cat').add(new Option(c));$('filter').add(new Option(c))}
+
+function apply(){world.style.transform=`translate(${x}px,${y}px) scale(${s})`;world.style.setProperty('--inv',1/s)}
+function fit(){s=Math.min(view.clientWidth/W,view.clientHeight/H)||.3;x=(view.clientWidth-W*s)/2;y=(view.clientHeight-H*s)/2;apply()}
+function zoom(f,cx,cy){const n=Math.min(8,Math.max(.05,s*f));x=cx-(cx-x)*n/s;y=cy-(cy-y)*n/s;s=n;apply()}
+
+function render(){
+  world.querySelectorAll('.pin').forEach(e=>e.remove());$('list').textContent='';
+  const q=$('search').value.toLowerCase(), f=$('filter').value;
+  const items=Object.entries(points).filter(([,p])=>(!f||p.cat===f)&&(p.name+' '+p.desc).toLowerCase().includes(q)).sort((a,b)=>a[1].name.localeCompare(b[1].name));
+  for(const [id,p] of items){
+    const pin=document.createElement('button');pin.className='pin'+(id===sel?' sel':'');pin.title=p.name;pin.dataset.id=id;
+    pin.style.cssText=`left:${p.x*W}px;top:${p.y*H}px;background:${CATS[p.cat]||'#6b7280'}`;
+    pin.onclick=e=>{if(e.detail===0)show(id)};world.append(pin);
+    const b=document.createElement('button'),d=document.createElement('span');d.className='dot';d.style.background=CATS[p.cat]||'#6b7280';
+    b.append(d,p.name);b.onclick=()=>{show(id);x=view.clientWidth/2-p.x*W*s;y=view.clientHeight/2-p.y*H*s;apply()};$('list').append(b);
+  }
+  if(!items.length)$('list').textContent=Object.keys(points).length?'Aucun point ne correspond.':'Aucun point. Cliquez sur « Ajouter un point ».';
+}
+function fillInfo(){const p=points[sel];$('iname').textContent=p.name;$('icat').textContent=p.cat;$('detail').textContent=p.desc}
+function show(id){if(!$('form').hidden)return;sel=id;fillInfo();$('info').hidden=false;$('del').textContent='Supprimer';render()}
+function closeAll(){sel=draft=null;adding=false;view.classList.remove('adding');$('add').textContent='Ajouter un point';$('form').hidden=$('info').hidden=true;render()}
+function openForm(title,p){$('ftitle').textContent=title;$('name').value=p.name||'';$('cat').value=p.cat in CATS?p.cat:'Traitements';$('desc').value=p.desc||'';$('info').hidden=true;$('form').hidden=false;$('name').focus()}
+
+function fail(e){$('status').textContent='Action refusée ou échouée. Vérifiez que vous avez le droit de modification.'}
+function localSave(){try{localStorage.setItem('a4l',JSON.stringify(points))}catch(e){}}
+
+$('add').onclick=()=>{const was=adding;closeAll();if(!was){adding=true;view.classList.add('adding');$('add').textContent='Cliquez sur la carte (annuler)'}};
+$('form').onsubmit=async e=>{e.preventDefault();
+  const id=draft.id||crypto.randomUUID(), p={x:draft.x,y:draft.y,name:$('name').value.trim(),cat:$('cat').value,desc:$('desc').value.trim()};
+  if(!p.name)return;
+  try{if(db)await db.doc('points/'+id).set(p);else{points[id]=p;localSave()}closeAll();show(id)}catch(err){fail(err)}
+};
+$('cancel').onclick=$('close').onclick=closeAll;
+$('edit').onclick=()=>{draft={id:sel,...points[sel]};openForm('Modifier le point',draft)};
+$('del').onclick=async()=>{
+  if($('del').textContent==='Supprimer'){$('del').textContent='Confirmer la suppression';return}
+  const id=sel;try{if(db)await db.doc('points/'+id).delete();else{delete points[id];localSave()}closeAll()}catch(e){fail(e)}
+};
+$('search').oninput=$('filter').onchange=render;
+
+const ptr=new Map();let moved=0,target=null;
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);if(!ptr.size){moved=0;target=e.target.dataset.id}else moved=99;ptr.set(e.pointerId,[e.clientX,e.clientY])};
+view.onpointermove=e=>{const old=ptr.get(e.pointerId);if(!old)return;
+  const dx=e.clientX-old[0],dy=e.clientY-old[1];moved+=Math.abs(dx)+Math.abs(dy);
+  if(ptr.size===2){const o=[...ptr].find(([k])=>k!==e.pointerId)[1],r=view.getBoundingClientRect();
+    zoom(Math.hypot(e.clientX-o[0],e.clientY-o[1])/(Math.hypot(old[0]-o[0],old[1]-o[1])||1),(e.clientX+o[0])/2-r.left,(e.clientY+o[1])/2-r.top)}
+  else{x+=dx;y+=dy;apply()}
+  ptr.set(e.pointerId,[e.clientX,e.clientY])};
+view.onpointerup=e=>{ptr.delete(e.pointerId);if(ptr.size||moved>6)return;
+  if(adding){const r=view.getBoundingClientRect(),px=(e.clientX-r.left-x)/s/W,py=(e.clientY-r.top-y)/s/H;
+    if(px<0||px>1||py<0||py>1)return;
+    adding=false;view.classList.remove('adding');$('add').textContent='Ajouter un point';draft={x:px,y:py};openForm('Nouveau point',{})}
+  else if(target)show(target)};
+view.onpointercancel=e=>ptr.delete(e.pointerId);
+view.addEventListener('wheel',e=>{e.preventDefault();const r=view.getBoundingClientRect();zoom(e.deltaY<0?1.15:1/1.15,e.clientX-r.left,e.clientY-r.top)},{passive:false});
+
+function setMap(id){if(!id||id===mapId)return;mapId=id;const img=new Image();
+  img.onload=()=>{W=img.naturalWidth;H=img.naturalHeight;world.className='';world.textContent='';world.append(img);fit();render()};
+  img.src=id}
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('status').textContent='Envoi de l’image…';
+  try{const a=await assets.upload(f);await db.doc('config/map').set({id:a.id});$('status').textContent='Carte partagée, mise à jour en direct.'}catch(err){$('status').textContent='Envoi impossible : '+err.message}};
+
+let sb;
+const ok=r=>{if(r.error)throw r.error};
+async function load(){
+  const r=await sb.from('points').select();if(r.error){fail(r.error);return}
+  points={};
+  for(const l of r.data){if(l.id==='_map')setMap(sb.storage.from('carte').getPublicUrl('fond').data.publicUrl+'?v='+l.data.v);else points[l.id]=l.data}
+  $('status').textContent='Carte partagée, mise à jour en direct.';$('add').disabled=false;
+  if(sel&&!points[sel])closeAll();else{if(sel&&!$('info').hidden)fillInfo();render()}
+}
+function start(){
+  $('login').hidden=true;fit();
+  const save=async(id,data)=>{ok(await sb.from('points').upsert({id,data}));await load()};
+  db={doc:p=>{const [c,i]=p.split('/'),id=c==='config'?'_map':i;return{
+    set:d=>save(id,d),
+    delete:async()=>{ok(await sb.from('points').delete().eq('id',id));await load()}}}};
+  assets={upload:async f=>{ok(await sb.storage.from('carte').upload('fond',f,{upsert:true,contentType:f.type}));return{id:{v:Date.now()}}}};
+  $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('status').textContent='Envoi de l’image…';
+    try{const a=await assets.upload(f);await save('_map',a.id)}catch(err){$('status').textContent='Envoi impossible : '+err.message}};
+  $('upload').hidden=false;
+  sb.channel('pts').on('postgres_changes',{event:'*',schema:'public',table:'points'},load)
+    .subscribe(st=>{if(st==='SUBSCRIBED')load()});
+  load();
+}
+(async()=>{
+  if(!SUPABASE_URL.startsWith('https')){$('err').textContent='Remplis d’abord l’URL et la clé dans index.html.';return}
+  sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+  if((await sb.auth.getSession()).data.session)start();
+  $('login').onsubmit=async e=>{e.preventDefault();
+    const r=await sb.auth.signInWithPassword({email:EMAIL,password:$('mdp').value});
+    if(r.error)$('err').textContent='Connexion refusée : '+r.error.message;else start()};
+})();
+</script></body></html>
