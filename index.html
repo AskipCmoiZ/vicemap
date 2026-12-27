@@ -17,7 +17,7 @@ button,.file{cursor:pointer;display:inline-block;margin:0 4px 8px 0}
 button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 #list button{display:block;width:100%;text-align:left}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}
-#view{flex:1;position:relative;overflow:hidden;background:var(--sea);touch-action:none;cursor:grab}
+#view{flex:1;position:relative;overflow:hidden;background:var(--sea);touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 #view.adding{cursor:crosshair}
 #world{position:absolute;transform-origin:0 0}
 #world img{display:block;pointer-events:none;user-select:none}
@@ -40,6 +40,7 @@ button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 <h2 id="ftitle"></h2>
 <input id="name" placeholder="Nom du point" maxlength="80" required aria-label="Nom">
 <select id="cat" aria-label="Catégorie"></select>
+<label>Couleur du point <input id="color" type="color" style="height:40px;padding:2px"></label>
 <textarea id="desc" rows="5" maxlength="3000" placeholder="Détails : accès, prix, dangers…" aria-label="Détails"></textarea>
 <button class="main">Enregistrer</button><button type="button" id="cancel">Annuler</button>
 </form>
@@ -55,12 +56,8 @@ button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 </aside>
 <main id="view"><div id="world" class="vide"></div></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
 <script>
-// ===== À REMPLIR =====
-const SUPABASE_URL='https://ascoijxezbyrbylalzzk.supabase.co';
-const SUPABASE_KEY='sb_publishable_IJ_nRyZLYht_He4ywlDc0w_tvm9a_5x';
-const EMAIL='mathys.lesage.nouard@gmail.com'; // compte partagé créé dans Supabase
-// =====================
 const CATS={Traitements:'#8b3fd1',Replaqueur:'#e08a00',Maison:'#1f9d61'};
 const $=id=>document.getElementById(id), view=$('view'), world=$('world');
 let points={}, db=null, assets=null, sel=null, draft=null, adding=false, s=.3, x=0, y=0, W=2000, H=2000, mapId=null;
@@ -76,9 +73,9 @@ function render(){
   const items=Object.entries(points).filter(([,p])=>(!f||p.cat===f)&&(p.name+' '+p.desc).toLowerCase().includes(q)).sort((a,b)=>a[1].name.localeCompare(b[1].name));
   for(const [id,p] of items){
     const pin=document.createElement('button');pin.className='pin'+(id===sel?' sel':'');pin.title=p.name;pin.dataset.id=id;
-    pin.style.cssText=`left:${p.x*W}px;top:${p.y*H}px;background:${CATS[p.cat]||'#6b7280'}`;
+    pin.style.left=p.x*W+'px';pin.style.top=p.y*H+'px';pin.style.background=p.color||CATS[p.cat]||'#6b7280';
     pin.onclick=e=>{if(e.detail===0)show(id)};world.append(pin);
-    const b=document.createElement('button'),d=document.createElement('span');d.className='dot';d.style.background=CATS[p.cat]||'#6b7280';
+    const b=document.createElement('button'),d=document.createElement('span');d.className='dot';d.style.background=p.color||CATS[p.cat]||'#6b7280';
     b.append(d,p.name);b.onclick=()=>{show(id);x=view.clientWidth/2-p.x*W*s;y=view.clientHeight/2-p.y*H*s;apply()};$('list').append(b);
   }
   if(!items.length)$('list').textContent=Object.keys(points).length?'Aucun point ne correspond.':'Aucun point. Cliquez sur « Ajouter un point ».';
@@ -86,17 +83,18 @@ function render(){
 function fillInfo(){const p=points[sel];$('iname').textContent=p.name;$('icat').textContent=p.cat;$('detail').textContent=p.desc}
 function show(id){if(!$('form').hidden)return;sel=id;fillInfo();$('info').hidden=false;$('del').textContent='Supprimer';render()}
 function closeAll(){sel=draft=null;adding=false;view.classList.remove('adding');$('add').textContent='Ajouter un point';$('form').hidden=$('info').hidden=true;render()}
-function openForm(title,p){$('ftitle').textContent=title;$('name').value=p.name||'';$('cat').value=p.cat in CATS?p.cat:'Traitements';$('desc').value=p.desc||'';$('info').hidden=true;$('form').hidden=false;$('name').focus()}
+function openForm(title,p){$('ftitle').textContent=title;$('name').value=p.name||'';$('cat').value=p.cat in CATS?p.cat:'Traitements';$('desc').value=p.desc||'';$('color').value=p.color||CATS[$('cat').value];$('info').hidden=true;$('form').hidden=false;$('name').focus()}
 
 function fail(e){$('status').textContent='Action refusée ou échouée. Vérifiez que vous avez le droit de modification.'}
 function localSave(){try{localStorage.setItem('a4l',JSON.stringify(points))}catch(e){}}
 
 $('add').onclick=()=>{const was=adding;closeAll();if(!was){adding=true;view.classList.add('adding');$('add').textContent='Cliquez sur la carte (annuler)'}};
 $('form').onsubmit=async e=>{e.preventDefault();
-  const id=draft.id||crypto.randomUUID(), p={x:draft.x,y:draft.y,name:$('name').value.trim(),cat:$('cat').value,desc:$('desc').value.trim()};
+  const id=draft.id||crypto.randomUUID(), p={x:draft.x,y:draft.y,name:$('name').value.trim(),cat:$('cat').value,color:$('color').value,desc:$('desc').value.trim()};
   if(!p.name)return;
   try{if(db)await db.doc('points/'+id).set(p);else{points[id]=p;localSave()}closeAll();show(id)}catch(err){fail(err)}
 };
+$('cat').onchange=()=>$('color').value=CATS[$('cat').value];
 $('cancel').onclick=$('close').onclick=closeAll;
 $('edit').onclick=()=>{draft={id:sel,...points[sel]};openForm('Modifier le point',draft)};
 $('del').onclick=async()=>{
@@ -106,7 +104,8 @@ $('del').onclick=async()=>{
 $('search').oninput=$('filter').onchange=render;
 
 const ptr=new Map();let moved=0,target=null;
-view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);if(!ptr.size){moved=0;target=e.target.dataset.id}else moved=99;ptr.set(e.pointerId,[e.clientX,e.clientY])};
+view.ondragstart=view.onselectstart=e=>e.preventDefault();
+view.onpointerdown=e=>{if(e.button!==0)return;e.preventDefault();getSelection().removeAllRanges();view.setPointerCapture(e.pointerId);if(!ptr.size){moved=0;target=e.target.dataset.id}else moved=99;ptr.set(e.pointerId,[e.clientX,e.clientY])};
 view.onpointermove=e=>{const old=ptr.get(e.pointerId);if(!old)return;
   const dx=e.clientX-old[0],dy=e.clientY-old[1];moved+=Math.abs(dx)+Math.abs(dy);
   if(ptr.size===2){const o=[...ptr].find(([k])=>k!==e.pointerId)[1],r=view.getBoundingClientRect();
@@ -151,11 +150,14 @@ function start(){
   load();
 }
 (async()=>{
-  if(!SUPABASE_URL.startsWith('https')){$('err').textContent='Remplis d’abord l’URL et la clé dans index.html.';return}
-  sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+  if(typeof SUPABASE_URL==='undefined'||!SUPABASE_URL.startsWith('https')){$('err').textContent='Remplis d’abord l’URL et la clé dans config.js.';return}
+  let u=new URL(SUPABASE_URL.trim());
+  const d=u.pathname.match(/\/project\/([a-z0-9]+)/);
+  const base=u.hostname.endsWith('supabase.com')&&d?'https://'+d[1]+'.supabase.co':u.origin;
+  sb=supabase.createClient(base,SUPABASE_KEY.trim());
   if((await sb.auth.getSession()).data.session)start();
   $('login').onsubmit=async e=>{e.preventDefault();
     const r=await sb.auth.signInWithPassword({email:EMAIL,password:$('mdp').value});
-    if(r.error)$('err').textContent='Connexion refusée : '+r.error.message;else start()};
+    if(r.error)$('err').textContent='Connexion refusée : '+r.error.message+' (adresse utilisée : '+base+')';else start()};
 })();
 </script></body></html>
